@@ -173,6 +173,18 @@ report("exp: sum_j e^[x,x_j] / e^[x] = 1", abs(s / F - 1) < mp.mpf(10)**-60)
 kr = sum(abs(x) * ref_exp(xs + [x]) for x in xs) / F
 report("exp: relative node condition <= max|x_j|", kr <= max(abs(x) for x in xs), f"{mp.nstr(kr, 4)} <= {mp.nstr(max(abs(x) for x in xs), 4)}")
 
+# node condition numbers can blow up when the limiting divided difference is zero
+from fractions import Fraction as _Fr
+_ok = True
+for _h in [_Fr(1, 10), _Fr(1, 1000), _Fr(-1, 10**6)]:
+    _f = lambda t: (t - 1)**2
+    _x0, _x1 = _Fr(1), 1 + _h
+    _F = (_f(_x1) - _f(_x0)) / _h
+    _d0, _d1 = (_F - 0) / _h, (2 * (_x1 - 1) - _F) / _h      # f[x,x_0], f[x,x_1]
+    _ok &= (_F == _h and _d0 == _d1 == 1 and (abs(_d0) + abs(_d1)) / abs(_F) == 2 / abs(_h)
+            and (abs(_x0) * _d0 + abs(_x1) * _d1) / abs(_F) == (1 + abs(1 + _h)) / abs(_h))
+report("(t-1)^2 at (1, 1+h): kappa_abs = 2/|h|, kappa_rel = (1+|1+h|)/|h|", _ok)
+
 # thermal kernel: |E| relative change <= e^{beta d} - 1
 ok = True
 for trial in range(100):

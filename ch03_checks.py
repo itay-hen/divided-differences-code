@@ -147,3 +147,17 @@ def table(xs, fs):
     return c
 cp = table(xs_p, [math.exp(x) for x in xs_p])
 print(f"[12] perturbed-distinct table (double):  {cp[-1]:.4e}   confluent ref {ref:.4e}")
+
+# 13. slot derivative vs diagonal derivative of G(a,b) = f[a,b] at a = b = x (f = exp, x = 0.4)
+x0_, hd = mp.mpf("0.4"), mp.mpf("1e-10")
+G = lambda a, b: (mp.exp(a) - mp.exp(b)) / (a - b) if a != b else mp.exp(a)
+slot = (G(x0_ + hd, x0_) - G(x0_ - hd, x0_)) / (2 * hd)
+diag = (G(x0_ + hd, x0_ + hd) - G(x0_ - hd, x0_ - hd)) / (2 * hd)
+ok = abs(slot - mp.exp(x0_) / 2) < 1e-15 and abs(diag - mp.exp(x0_)) < 1e-15
+print(f"[13] dG/da(x,x) = {float(slot):.6f} = f''/2, d/dx G(x,x) = {float(diag):.6f} = f''"
+      f"   {'OK' if ok else 'FAIL'}")
+# 14. pole of z^n/omega_T at z_i = 0 can have order < nu_i; the residue formula still holds
+c15 = mp.mpf("1.5"); nn = 2                       # T = (0,0,0,1.5), q = 3: z^2/omega_T has a simple pole at 0
+lhs = mp.diff(lambda z: z**nn / (z - c15), 0, 2) / 2 + c15**nn / c15**3
+print(f"[14] T=(0,0,0,1.5), n=2: explicit-formula sum {float(lhs):.1e} = h_(n-q)(T) = 0"
+      f"   {'OK' if abs(lhs) < 1e-30 else 'FAIL'}")

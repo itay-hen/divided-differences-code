@@ -159,6 +159,22 @@ for q in [1, 4, 9]:
         ok &= abs(ex - cf) < 1e-13 and abs(ap - cf2) < 1e-13
         ok &= abs(ex / ap - (math.sin(u) / u)**q) < 1e-12
 report("Prop 14.2: closed forms for equally spaced nodes, ratio (sin u/u)^q", ok)
+# product form at zeros of the phasor sum: sin(dt dE/2) = 0 != sin u, and sin u = 0
+ok = True
+for q, K, dt in [(3, 2, 2 * math.pi), (4, 3, 2 * math.pi), (3, 2, 4 * math.pi)]:
+    x = [float(j) for j in range(q + 1)]
+    u = dt / (2 * K)
+    ex, ap = ddi(x, dt), phasor_dd(x, dt, K)
+    ok &= abs(ex - (math.sin(u) / u)**q * ap) < 1e-13 and abs(ex) < 1e-13
+report("Prop 14.2(ii): product identity where the phasor sum or sin u vanish", ok)
+# Exercise 14.4: one block (K = 1), equally spaced: quartic coefficient grows like q^2
+ok, info = True, []
+for q in (7, 20, 60):
+    u = mp.mpf("1e-3")
+    c4 = ((mp.sin(u) / u)**q - (1 - q * u**2 / 6)) / u**4
+    ok &= abs(c4 - (mp.mpf(q) / 120 + mp.mpf(q * (q - 1)) / 72)) < 2e-3 * c4  # O(q u^2)
+    info.append(f"{float(c4):.3g}")
+report("Ex 14.4: K=1 quartic coefficient q/120 + q(q-1)/72", ok, " ".join(info))
 
 # |phasor approx| <= dt^q/q!  and normalization of the phasor LCU
 ok = True
@@ -260,6 +276,26 @@ for dtG in [0.25, math.log(2), 1.0]:
     ok &= abs(norm - math.exp(dtG)) < 1e-14
 report("Prop 14.4: LCU normalization of one time step = e^{dt Gamma}", ok,
        f"dt Gamma = ln 2 gives {math.exp(math.log(2)):.1f}")
+# circuit after padding to s = 2 and one round of oblivious amplitude amplification
+nrng = np.random.default_rng(14)
+worst = 0.0
+for trial in range(200):
+    n = 4
+    G = nrng.standard_normal((n, n)) + 1j * nrng.standard_normal((n, n))
+    U = sl.expm(-1j * (G + G.conj().T) / 2)
+    eta = nrng.uniform(1e-4, 0.1)
+    Er = nrng.standard_normal((n, n)) + 1j * nrng.standard_normal((n, n))
+    A = U + eta * Er / np.linalg.norm(Er, 2)
+    S1 = sl.sqrtm(np.eye(n) - A @ A.conj().T / 4)
+    S2 = sl.sqrtm(np.eye(n) - A.conj().T @ A / 4)
+    W = np.block([[A / 2, S1], [S2, -A.conj().T / 2]])       # block A/2
+    R = np.diag([1.0] * n + [-1.0] * n)                         # 2|0><0| - 1
+    Wa = -W @ R @ W.conj().T @ R @ W
+    ok_b = np.allclose(Wa[:n, :n], (3 * A - A @ A.conj().T @ A) / 2, atol=1e-12)
+    err = np.linalg.norm(Wa[:, :n] - np.vstack([U, np.zeros((n, n))]), 2)
+    worst = max(worst, err / eta if ok_b else np.inf)
+report("Cor 14.5 (circuit): amplified step within 5 eta/2 of |0>U", worst <= 2.5,
+       f"max error/eta = {worst:.2f}")
 
 # ============================================================== 14.4 block encodings
 print("--- 14.4 Divided-difference coefficients in block encodings")

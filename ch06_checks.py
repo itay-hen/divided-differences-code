@@ -495,5 +495,33 @@ try:
 except ImportError:
     print("scipy not available; listing not checked")
 
+print("== worked small cases (two-node example, q = 1 lowering, n = 2 cycle)")
+f = FUNCS["sin(2z)"]
+_a, _b = mp.mpc("0.3", "0.1"), mp.mpc("-0.4", "0.2")
+_h = mp.mpf(10)**-8
+_G = lambda u, v: dd(f, [u, v])
+# (d_a + d_b)^2 F by central differences in the block direction, vs 2 x the plain sum
+_d2 = (_G(_a + _h, _b + _h) - 2 * _G(_a, _b) + _G(_a - _h, _b - _h)) / _h**2
+_three = dd(f, [_a, _b, _a, _a]) + dd(f, [_a, _b, _a, _b]) + dd(f, [_a, _b, _b, _b])
+check("two nodes: (d_a + d_b)^2 F = 2(f[a,b,a,a] + f[a,b,a,b] + f[a,b,b,b])", _d2, 2 * _three, mp.mpf(10)**-12)
+_c3 = 3 * dd(f, [_a] * 4)
+check("two nodes at a = b: the three terms sum to f^(3)(a)/2", _c3, FD["sin(2z)"](_a, 3) / 2)
+# q = 1, k = 2: second terms of the lowering proof = B_1 + f'[x]
+_x = [mp.mpc("0.2", "-0.3"), mp.mpc("0.6", "0.1")]
+_sec = sum(dd(f, _x + [_x[ms[1]]]) for ms in multisets(range(2), 2))
+_B1 = dd(f, _x + [_x[1]])
+_fp = dd(lambda z: FD["sin(2z)"](z, 1), _x)
+check("q = 1, k = 2: f[x,x0] + 2 f[x,x1] = B_1 + f'[x]", _sec, _B1 + _fp)
+# n = 2, k = 1 cyclic: coefficients 2x0 on {0,0}, x0 + x1 on {0,1}
+_c = [mp.mpc("0.1", "0.3"), mp.mpc("-0.5", "0.2")]
+_lhs = 0
+for _s in range(2):
+    _lst = [_c[(_s + i) % 2] for i in range(3)]
+    for _i1 in range(3):
+        _lhs += _lst[_i1] * dd(f, _lst + [_lst[_i1]])
+_rhs = (2 * _c[0] * dd(f, _c + [_c[0], _c[0]]) + (_c[0] + _c[1]) * dd(f, _c + [_c[0], _c[1]])
+        + 2 * _c[1] * dd(f, _c + [_c[1], _c[1]]))
+check("n = 2, k = 1: sum_s L_1^(s) = 2x0 [..,0,0] + (x0+x1) [..,0,1] + 2x1 [..,1,1]", _lhs, _rhs)
+
 print()
 print(f"{sum(RESULTS)}/{len(RESULTS)} checks passed")

@@ -67,14 +67,14 @@ def occupation_expansion(lev, eps, V, u, T, Q):
 # ---- Listing 15.2 -----------------------------------------------------------
 def winding_tower(E, A, beta):
     """Omega(W) = -beta sum_n A^n/n e^{-beta}[E^n] for a primitive
-    cycle with energies E and amplitude A, from the roots of
-    P(z) - A, P(z) = prod (z - E_j) (Thm 15.11)."""
+    cycle with real energies E and complex amplitude A, from the roots
+    of P(z) - A, P(z) = prod (z - E_j) (Thm 15.11). The result is
+    complex; a cycle and its reverse together give 2 Re Omega."""
     P = np.poly(E).astype(complex)           # coefficients of P(z)
     P[-1] -= A
     lam = np.roots(P)
     E = np.asarray(E, dtype=float)
-    val = np.exp(-beta * lam).sum() - np.exp(-beta * E).sum()
-    return val.real
+    return np.exp(-beta * lam).sum() - np.exp(-beta * E).sum()
 
 
 # ===================================================================== helpers
@@ -272,7 +272,7 @@ for trial in range(20):
     beta = rng.uniform(0.3, 2.5)
     ser = mp.fsum(-beta / n * mp.mpf(A)**n * mp_ddc(-beta, E * n, 30) for n in range(1, 40))
     got = winding_tower(E, A, beta)
-    worst = max(worst, abs(float(ser.real) - got))
+    worst = max(worst, abs(complex(ser) - got))
 report("Thm 15.11 / Listing 15.2: winding tower = sum of root exponentials", worst < 1e-10,
        f"{worst:.0e}")
 # ring matrix
@@ -309,7 +309,7 @@ for trial in range(200):
     if q % 2:
         A = -A                                       # x_W = (-beta)^q A > 0
     xW = (-beta)**q * A
-    Om = winding_tower(E, A, beta)
+    Om = winding_tower(E, A, beta).real
     ok_pos &= Om > 0
     w1 = -beta * A * float(mp_ddc(-beta, E, 30).real)
     dW = Om / w1 - 1
@@ -352,6 +352,56 @@ for hs in itertools.product(range(d), repeat=3):
         brute += amp * float(mp_ddc(-b, Es[jj:] + Es[:jj] + [Es[jj]], 30).real)
 report("Prop 15.15: cyclic block resummation W_cyc = -b Tr(T_q [e^{-bC}]_{q-1,0})",
        ok and abs(Wcyc - brute) < 1e-12, f"{abs(Wcyc - brute):.0e}")
+
+# ============================================================== review checks (Dec 2026)
+print("--- Complex jumps, branches and complex activities")
+# Prop 15.1: a complex jump shifts the imaginary part of the node
+S = liouvillian(np.zeros((2, 2)), [np.diag([1, 1j])])
+lam01 = S[1, 1]                                    # vec index of |0><1| is 0*2+1
+report("Prop 15.1: H=0, L=diag(1,i) gives lambda_01 = -1-i", abs(lam01 - (-1 - 1j)) < 1e-15,
+       f"{lam01:.3g}")
+# non-diagonal L^*L: the anticommutator moves |0><0| to both coherences with -1/4
+Lp = np.outer([1, 0], [1, 1]) / math.sqrt(2)          # |0><+|
+S = liouvillian(np.zeros((2, 2)), [Lp]) - liouvillian(np.zeros((2, 2)), []) \
+    - np.kron(Lp, Lp.conj())                          # anticommutator part only
+report("Thm 15.2 remark: L=|0><+|: anticommutator has off-diagonal entries -1/4",
+       abs(S[1, 0] + 0.25) < 1e-15 and abs(S[2, 0] + 0.25) < 1e-15)
+# Thm 15.9 branch: eight swaps, z = 1+i: series = principal log + 2 pi i
+zc = 1 + 1j
+Vb = sl.block_diag(*[np.array([[0, 1], [1, 0]], complex)] * 8)
+tr = -sum(np.trace(np.linalg.matrix_power(Vb / zc, L)) / L for L in range(1, 300))
+pl = np.log(np.linalg.det(zc * np.eye(16) - Vb) / zc**16)
+report("Thm 15.9: branch by continuation; principal log is off by 2 pi i",
+       abs(tr - pl - 2j * math.pi) < 1e-12 and abs(tr.imag - 8 * math.atan(0.5)) < 1e-12,
+       f"Im series = {tr.imag:.4f}")
+# Listing 15.2 with a complex amplitude; reverse cycle gives the conjugate
+Om = winding_tower([0.0, 0.0, 0.0], 1j, 1.0)
+ser = mp.fsum(-(mp.mpc(0, 1))**n / n * mp.mpf(-1)**(3 * n - 1) / mp.factorial(3 * n - 1)
+              for n in range(1, 30))
+Omr = winding_tower([0.0, 0.0, 0.0], -1j, 1.0)
+report("Listing 15.2: complex activity q=3, A=i, beta=1",
+       abs(Om - complex(ser)) < 1e-14 and abs(Omr - np.conj(Om)) < 1e-14,
+       f"{Om:.10f}")
+# a Hermitian ring and its reverse: 2 Re Omega is the full cycle contribution
+E3 = [0.1, -0.3, 0.4]
+a3 = 0.3 * np.exp(0.7j)
+b = 1.3
+Am = a3**3
+# the oriented ring and its reverse (the ring matrix and its adjoint)
+HW = np.diag(E3).astype(complex)
+for j in range(3):
+    HW[(j + 1) % 3, j] = a3
+twoRe = 2 * winding_tower(E3, Am, b).real
+ringsum = (np.trace(sl.expm(-b * HW)) + np.trace(sl.expm(-b * HW.conj().T))
+           - 2 * np.exp(-b * np.array(E3)).sum())
+report("Listing 15.2: a cycle and its reverse contribute 2 Re Omega",
+       abs(twoRe - ringsum) < 1e-13, f"{twoRe:.6f}")
+# small activity: the difference of traces cancels; the series does not
+Es, bs, As = [0.3, -0.2, 0.5, 0.1], 1.0, 1e-12
+ref = mp.fsum(-bs / n * mp.mpf(As)**n * mp_ddc(-bs, Es * n, 40) for n in range(1, 4))
+rel = abs(winding_tower(Es, As, bs).real - float(ref.real)) / abs(float(ref.real))
+report("Listing 15.2: small activity loses digits in the root form", rel > 1e-6,
+       f"relative error {rel:.1e} at |x_W| = 1e-12")
 
 print()
 print(f"{sum(RESULTS)}/{len(RESULTS)} checks passed")

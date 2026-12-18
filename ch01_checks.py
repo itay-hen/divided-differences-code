@@ -129,3 +129,11 @@ for beta in (5.0, 20.0, 80.0):
     Fe = lambda s: -np.log(np.trace(expm(-beta * (np.diag(E) + s * V)))) / beta
     c2 = (Fe(eps) - 2 * Fe(0) + Fe(-eps)) / (2 * eps**2)
     print(f"[6] beta={beta:5.1f}: 2nd-order free energy {c2:+.6f}   RS value {rs2:+.6f}")
+
+# 7. (1.5) needs a real-valued f: e^{ix} at 0, 2*pi has zero secant but |f'| = 1
+sec = (mp.exp(2j * mp.pi) - 1) / (2 * mp.pi)
+print(f"[7] e^(ix) at 0, 2pi: |secant| = {float(abs(sec)):.1e}, |f'| = 1 everywhere")
+# 8. finite dimension does not make a resolvent series converge: 2x2 Born series
+Vb = np.array([[0.0, 2.0], [2.0, 0.0]]); zb = 1.0
+rho = max(abs(np.linalg.eigvals(Vb / zb)))
+print(f"[8] 2x2 resolvent (z-V)^-1 = sum z^-1 (V/z)^k: spectral radius of V/z = {rho:.1f} > 1, series diverges")

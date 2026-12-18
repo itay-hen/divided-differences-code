@@ -210,3 +210,14 @@ m3a = min(dd(ax3, sorted(rng.uniform(-1, 1, 4))) for _ in range(2000))
 ok = m3 >= -1e-30 and m4 >= -1e-30 and m3a < -0.1
 print(f"{mark(ok)}[19] x_+^2 convex of order 3, |x|^3 of order 4 but not 3: "
       f"{float(m3):.1e}, {float(m4):.1e}, {float(m3a):.2f}")
+
+# 20. potential limit: off [-1,1] |omega|^(1/(q+1)) -> exp(-U) = |w|/2; on [-1,1] it can fail (omega(0)=0, q even)
+qq = 200
+ch = np.cos((2 * np.arange(qq + 1) + 1) * np.pi / (2 * qq + 2))
+gm = lambda z: float(np.exp(np.mean(np.log(np.abs(z - ch)))))
+w2 = (2 + np.sqrt(3)) / 2
+ok = abs(gm(2.0) - w2) < 1e-10 and abs(mp.fprod(0 - mp.cos(mp.pi * (2 * j + 1) / (2 * qq + 2)) for j in range(qq + 1))) < 1e-40
+print(f"{mark(ok)}[20] Chebyshev q={qq}: |omega(2)|^(1/(q+1)) = {gm(2.0):.12f} vs {w2:.12f}; omega(0) = 0 vs exp(-U(0)) = 1/2")
+# 21. normalization: vol(simplex_q) = 1/q!, and f = x^q gives f[x] = 1 = q! * vol
+ok = all(abs(dd(lambda t: t**k, list(rng.uniform(-1, 1, k + 1))) - 1) < 1e-30 for k in (1, 2, 5))
+print(f"{mark(ok)}[21] x^q: f[x] = 1 = q! * (1/q!) for q = 1, 2, 5")

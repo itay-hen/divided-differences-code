@@ -369,3 +369,37 @@ for k in (1, 2, 3):
 sin_dd = opitz(lambda Z: (mp.expm(1j * Z) - mp.expm(-1j * Z)) / 2j, xs)[0, q]
 via = (ee(xs, 1j) - ee(xs, -1j)) / 2j
 report("[5.5b] sin[x] = (e^{i[x]} - e^{-i[x]})/(2i)", mp.nstr(abs(sin_dd - via), 3), abs(sin_dd - via) < 1e-40)
+
+# ---- Theorem 5.18 needs bounded variance: half the nodes at +n, half at -n (n = 99)
+with mp.workdps(30):
+    nb = 99; hb = mp.mpf(nb + 1) / 2
+    mgf = mp.quad(lambda b: mp.exp((hb - 1) * mp.log(b * (1 - b)) + nb * (2 * b - 1) - mp.log(mp.beta(hb, hb))),
+                  [0, 0.5, 0.7, 0.85, 1])
+    lbeta = mp.log(mgf)
+with mp.workdps(200):                              # independent: n! sum_k h_k(x)/(n+k)!
+    Cb = [mp.binomial(i + 49, 49) for i in range(1100)]
+    sh = mp.fsum(mp.fsum(Cb[i] * Cb[k - i] * (-1)**(k - i) for i in range(k + 1)) * mp.mpf(nb)**k / mp.factorial(nb + k)
+                 for k in range(1100))
+    lh = mp.log(mp.factorial(nb) * sh)
+ok = abs(lbeta - lh) < 1e-15 and abs(lbeta - mp.mpf("36.96546")) < 5e-6
+report("[5.3h] n=99, nodes +-99: log(n! e^[x]) vs sigma^2/(2n)=49.5", f"{mp.nstr(lbeta, 10)} (h-series {mp.nstr(lh, 10)})", ok)
+
+# ---- Corollary (extremal nodes at fixed mean and variance) for f with f^(n+3) > 0 on J
+def dd_conf(f, xs):
+    xs = sorted(mp.mpf(x) for x in xs); qn = len(xs) - 1; cc = [f(x) for x in xs]
+    for k in range(1, qn + 1):
+        for j in range(qn, k - 1, -1):
+            cc[j] = (mp.diff(f, xs[j], k) / mp.factorial(k) if xs[j] == xs[j - k]
+                     else (cc[j] - cc[j - 1]) / (xs[j] - xs[j - k]))
+    return cc[qn]
+with mp.workdps(60):
+    okc = True
+    for f, n, mu, sg in ((lambda x: 1 / x, 3, mp.mpf(5), mp.mpf(1)),            # f^(6) = 720/x^7 > 0, J in (0, inf)
+                         (lambda x: mp.e**x + x**7 / 50, 4, mp.mpf("0.5"), mp.mpf(1))):
+        a0 = mp.sqrt(n) * sg
+        top = dd_conf(f, [mu + a0] + [mu - a0 / n] * n); bot = dd_conf(f, [mu - a0] + [mu + a0 / n] * n)
+        for _ in range(300):
+            z = rng.standard_normal(n + 1); z = (z - z.mean()) / z.std()
+            v = dd_conf(f, [mu + sg * mp.mpf(t) for t in z])
+            okc &= bool(bot - 1e-40 <= v <= top + 1e-40)
+report("[5.3i] corollary: one-outlier lists extremal (1/x, n=3; e^x+x^7/50, n=4)", okc, okc)

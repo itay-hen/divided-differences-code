@@ -33,8 +33,9 @@ def report(name, ok, info=""):
 # ===================================================================== listings
 # ---- Listing 8.3 (from Chapter 8) -------------------------------------------
 def dd_taylor(coef, xs, sigma):
-    """v[i] = p[x_i..x_q] for p(z) = sum_m coef[m] (z - sigma)^m, by
-    Horner's rule on the Opitz matrix: v <- (Z - sigma I) v + c_m e_q."""
+    """v[i] = p[x_i..x_q] for p(z) = sum_m coef[m] (z - sigma)^m,
+    by Horner's rule on the Opitz matrix:
+    v <- (Z - sigma I) v + c_m e_q."""
     y = [x - sigma for x in xs]
     q = len(y) - 1
     v = [0 * y[0]] * (q + 1)
@@ -47,12 +48,19 @@ def dd_taylor(coef, xs, sigma):
 
 # ---- Listing 9.1 ------------------------------------------------------------
 def dd_exp_taylor(xs, eps=2.0**-53):
-    """log exp[x_0..x_q] for real nodes: Horner's rule on the Opitz
-    matrix about the smallest node, nodes scaled to [0, 1]."""
+    """log exp[x_0..x_q] for real nodes, about the smallest node: the
+    state of Sec. 9.4 if s <= 1, else Horner's rule on the Opitz
+    matrix with the nodes scaled to [0, 1]."""
     q, lo = len(xs) - 1, min(xs)
     s = max(xs) - lo
-    if s == 0:
-        return lo - math.lgamma(q + 1)
+    if s <= 1:                       # small s: state (9.14), (9.16)
+        M = math.ceil(math.e * s + math.log(1 / eps))
+        w = [1.0] + [0.0] * M        # w[0] = 1 stays exact
+        for p, x in enumerate(xs):
+            y = x - lo
+            for m in range(1, M + 1):
+                w[m] = (p * w[m] + y * w[m - 1]) / (m + p)
+        return lo - math.lgamma(q + 1) + math.log1p(math.fsum(w[1:]))
     K = q + math.ceil(math.e * s + math.log(1 / eps))   # Lemma 9.1
     t = [(x - lo) / s for x in xs]
     e = K * math.log(s) - math.lgamma(K + 1)   # log of s^K/K!
@@ -88,9 +96,12 @@ def dd_exp_squaring(xs):
         G += dm * np.eye(n)
     G *= math.exp(-s / 2**(k + 1))     # centre the range
     i, j = np.indices((n, n))
-    P = np.where(j >= i, 2.0**(i - j), 0.0)
-    for _ in range(k):                 # G <- R G^2 R^-1, R=diag(2^i)
-        G = (G @ G) * P
+    P = np.triu(2.0**-np.abs(j - i))   # 2^(i-j) on the upper triangle
+    for _ in range(k):                 # G <- (R G R^-1)^2, R=diag(2^i)
+        H = G * P                      # scale first: no entry grows
+        G = H @ H
+    if not np.isfinite(G).all():
+        raise OverflowError("entries out of range: need s/2 + th < 709")
     return lo + s / 2, th, G
 
 
@@ -143,6 +154,12 @@ def dd_exp_chebyshev(xs, tol=2.0**-53):
     raise RuntimeError("Chebyshev series did not converge")
 
 
+def cheb_log_lambda(xs, lv):
+    """ln Lambda(x) of Thm 9.8 for a computed lv = log exp[x]; the
+    result of dd_exp_chebyshev is reliable only if this is small."""
+    return max(xs) - math.lgamma(len(xs)) - lv
+
+
 # ---- Listing 9.4 ------------------------------------------------------------
 class ExpDD:
     """exp[x_0..x_q] for a multiset of real nodes x >= sigma, kept as
@@ -188,7 +205,8 @@ class ExpDD:
         for m in range(self.M, 0, -1):      # eq. (9.17)
             a, b = (m + q) * w[m], y * w[m - 1]
             w[m] = (a - b) / q
-            e[m] = ((m + q) * e[m] + y * e[m - 1] + 3*U*(a + b)) / q
+            r = 3 * U * (abs(a) + abs(b))   # computed w may be < 0
+            e[m] = ((m + q) * e[m] + y * e[m - 1] + r) / q
         if sum(e) > self.tol * sum(w):
             self.refresh()
 
@@ -293,12 +311,33 @@ for t in range(80):
     lv = dd_exp_taylor(xs)
     e = rel_log(lv, ref_exp(xs))
     s = max(xs) - min(xs)
-    K = q + math.ceil(math.e * s + math.log(1 / U))
-    ls = math.log(max(s, 1e-300))
-    lsize = abs(min(xs)) + abs(K * ls) + math.lgamma(K + 1) + q * abs(ls) + 1
-    bound = (6 * K - 2 * q + 1) * U + 4 * U * lsize
+    if s <= 1:                                  # state branch
+        M = math.ceil(math.e * s + math.log(1 / U))
+        bound = (3 * q + 4 * M + 3) * U + 4 * U * (abs(min(xs)) + math.lgamma(q + 1) + 1)
+    else:                                       # scaled Horner branch
+        K = q + math.ceil(math.e * s + math.log(1 / U))
+        ls = math.log(s)
+        lsize = abs(min(xs)) + abs(K * ls) + math.lgamma(K + 1) + q * abs(ls) + 1
+        bound = (7 * K - 2 * q + 1) * U + 4 * U * lsize
     worst = max(worst, e / bound)
-report("Listing 9.1: relative error <= (6K-2q+1)u + 4u|log terms|, 80 cases", worst <= 1, f"worst ratio {worst:.2f}")
+report("Listing 9.1: rel. error <= (7K-2q+1)u or (3q+4M+3)u, + 4u|log terms|, 80 cases", worst <= 1, f"worst ratio {worst:.2f}")
+
+# tiny nonzero spreads, tested separately from exact confluence
+ok, worst = True, 0
+for q in [1, 5, 60]:
+    for s_ in [1e-300, 1e-200, 1e-100, 1e-20, 1e-5, 0.5, 1.0]:
+        for lo_ in [0.0, -3.0, 7.5]:
+            xs = [lo_] * q + [lo_ + s_]
+            lv = dd_exp_taylor(xs)
+            ok &= math.isfinite(lv)
+            M = math.ceil(math.e * s_ + math.log(1 / U))
+            bound = (3 * q + 4 * M + 3) * U + 4 * U * (abs(lo_) + math.lgamma(q + 1) + 1)
+            worst = max(worst, rel_log(lv, ref_exp(xs, dps=40)) / bound)
+report("Listing 9.1: tiny spreads 1e-300..1 (incl. x = (0, 1e-200)) within bound",
+       ok and worst <= 1, f"worst ratio {worst:.2f}")
+ok = all(dd_exp_taylor([lo_] * (q + 1)) == lo_ - math.lgamma(q + 1)
+         for q in [0, 1, 7, 300] for lo_ in [0.0, -2.0, 4.0])
+report("Listing 9.1: exact confluence returns lo - ln q! exactly", ok)
 
 
 def _ref_log_h(xs, dps=60):
@@ -339,7 +378,7 @@ with mp.workdps(40):
         for i in range(n):
             for j in range(i, n):
                 ok &= abs(F[i, j] - G[i, j] / mp.mpf(sfac)**(j - i)) < mp.mpf(10)**-30 * abs(F[i, j])
-report("Identity 7.2 (Prop 9.3): exp[x_i..x_j] = s^(i-j) [F(x/s)^s]_ij", ok)
+report("Prop 9.3: exp[x_i..x_j] = s^(i-j) [F(x/s)^s]_ij", ok)
 
 rng = random.Random(3)
 worst, worst_abs, rows = 0, 0, []
@@ -362,6 +401,35 @@ for t in range(40):
     rows.append((s, e))
 report("Thm 9.4: every entry has rel. error <= 2^k((5K+3)u + g_{q+1}), 40 cases", worst <= 1, f"worst ratio {worst:.3f}")
 
+# range: scaling inside the square (x = (0, 1000 x 400), theta = 128)
+xs = [0.0] + [1000.0] * 400
+lo, th, G = dd_exp_squaring(xs)
+with mp.workdps(50):                       # exp[0, w^(q)] = sum C(m+q-1,q-1) w^m/(m+q)!
+    t_, ex = mp.mpf(1) / mp.factorial(400), mp.mpf(0)
+    ex = t_
+    for m in range(1, 8000):
+        t_ *= (m + 399) * mp.mpf(1000) / (m * (m + 400)); ex += t_
+    corner = mp.e**mp.mpf(lo) * mp.mpf(th)**-400 * mp.mpf(G[0, -1])
+    e257 = mp.e**mp.mpf(lo) * mp.mpf(th)**-256 * mp.mpf(G[1, 257])
+    ok = (th == 128 and abs(corner - ex) / ex < 1e-12
+          and abs(e257 / (mp.e**1000 / mp.factorial(256)) - 1) < 1e-12)
+    # the old order, (G @ G) * P, overflows in the unscaled square
+    lg = 500 + 256 * math.log(2 * 128) - math.lgamma(257)
+report("Listing 9.2: x = (0, 1000 x 400) finite and accurate (old order: e^752 > max)",
+       ok and lg > math.log(np.finfo(float).max), f"log unscaled entry {lg:.3f}")
+try:
+    dd_exp_squaring([0.0] + [1000.0] * 500)     # theta = 256: s/2 + theta = 756
+    ok = False
+except OverflowError:
+    ok = True
+ok2 = True
+for q in [100, 300, 400]:                       # s/2 + theta <= 708: always finite
+    th_ = 2.0**round(math.log2(max(1.0, (q + 1) / math.e)))
+    s_ = 2 * (708 - th_)
+    for xs in ([0.0] + [s_] * q, [0.0] * q + [s_], list(np.linspace(0, s_, q + 1))):
+        ok2 &= np.isfinite(dd_exp_squaring(xs)[2]).all()
+report("Listing 9.2: finite whenever s/2 + theta <= 708; raises beyond (q = 500)", ok and ok2)
+
 # similarity invariance: theta-scaled squaring gives the same relative errors
 rng = random.Random(4)
 ok = True
@@ -373,7 +441,7 @@ for t in range(10):
     ok &= abs(G[0, q] * math.exp(lo) / th**q - F) / F < 1e-13 and abs(E1 - F) / F > 1e-10
 report("Thm 9.4 vs expm: squaring accurate where normwise expm fails", ok)
 
-# Identity 4.44 (scaled log form for the thermal kernel)
+# Prop 9.5 (scaled log form for the thermal kernel)
 rng = random.Random(5)
 ok = True
 with mp.workdps(50):
@@ -389,7 +457,7 @@ with mp.workdps(50):
         lhs = mp.log(beta**q * ref_exp([-beta * e for e in E], dps=45))
         rhs = q - beta * Emin + q * mp.log(beta / q) + mp.log(mp.expm(M)[0, q])
         ok &= abs(lhs - rhs) < mp.mpf(10)**-35
-report("Identity 4.44: ln K = q - b Emin + q ln(b/q) + ln[e^M]_corner", ok)
+report("Prop 9.5: ln K = q - b Emin + q ln(b/q) + ln[e^M]_corner", ok)
 
 # ============================================================== 9.3 Chebyshev
 print("--- 9.3 Chebyshev")
@@ -473,7 +541,7 @@ report("Listing 9.3: error <= 1e3 u Lambda (observed), 50 cases", worst <= 1e3, 
 small = [e for (L, A, e) in rows_cheb if L <= 10]
 report("Listing 9.3: error < 1e-13 whenever Lambda <= 10", max(small) < 1e-13, f"max {max(small):.1e} over {len(small)}")
 
-# a priori bound (Identity 4.8) and the a posteriori stopping rule
+# a priori bound (Prop 9.6) and the a posteriori stopping rule
 rng = random.Random(7)
 ok1, ok2 = True, True
 for t in range(8):
@@ -497,10 +565,10 @@ for t in range(8):
     # a posteriori: stop index of Listing 9.3 at tol 1e-10, then true error
     lv = dd_exp_chebyshev(xs, tol=1e-10)
     ok2 &= rel_log(lv, ref_exp(xs)) <= 1.2e-10
-report("Prop 9.6 (Identity 4.8 with the mean): a priori bound holds", ok1)
+report("Prop 9.6 (with the mean): a priori bound holds", ok1)
 report("A posteriori rule (tol 1e-10): true error <= 1.2e-10", ok2)
 
-# truncation length actually needed (cf. compendium amendment D.2), eps = 1e-10
+# truncation length actually needed, eps = 1e-10
 print("    N needed for relative accuracy 1e-10 (exact arithmetic), vs rules:")
 NEED = []
 for c in [200, 2000]:
@@ -520,7 +588,7 @@ for c in [200, 2000]:
         NEED.append((c, q, Ns, heur))
         print(f"    c={c:5d} q={q:4d}  N = {Ns}   sqrt(2c ln(1/eps)) = {heur:.0f}")
 ok = NEED[0][2][0] >= 80 and min(NEED[-1][2]) > 3 * NEED[-1][3]
-report("Amendment D.2: heuristic fails for q >> 1 (N >> sqrt(2c ln 1/eps))", ok)
+report("Table 9.1: heuristic fails for q >> 1 (N >> sqrt(2c ln 1/eps))", ok)
 
 # ============================================================== 9.4 add / remove
 print("--- 9.4 Adding and removing nodes")

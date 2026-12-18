@@ -534,7 +534,74 @@ with mp.workdps(40):
     eb = lambda a, c: (-_b * mp.e**(-_b * a) if a == c else
                        (mp.e**(-_b * a) - mp.e**(-_b * c)) / (a - c))
     chi = mp.fsum(_At[n, k]**2 * (-eb(mp.mpf(_E[n]), mp.mpf(_E[k]))) for n in range(6) for k in range(6))
-report("beta chi_AA(0) = d^2 Z / dh^2", abs(d2 / (_b * chi) - 1) < 1e-12, f"{float(abs(d2 / (_b * chi) - 1)):.1e}")
+report("beta C^u_AA(0) = d^2 Z / dh^2", abs(d2 / (_b * chi) - 1) < 1e-12, f"{float(abs(d2 / (_b * chi) - 1)):.1e}")
 
+
+# ============================================================== hypotheses and notation (review, Dec 2026)
+print("--- hypotheses of Thm 12.18, Cor 12.19, Prop 12.20; Matsubara notation")
+# Thm 12.18 needs the series to represent f(H): smooth f vanishing on I.
+def _bump(x):
+    x = np.asarray(x, float)
+    out = np.zeros_like(x)
+    m = np.abs(x) > 0.5
+    out[m] = np.exp(4 / 3 - 1 / (x[m]**2 - 0.25))
+    return out
+_X = np.array([[0.0, 1.0], [1.0, 0.0]])
+_lam, _Q = np.linalg.eigh(_X)
+_fH = _Q @ np.diag(_bump(_lam)) @ _Q.T
+_xs = np.linspace(-0.5, 0.5, 1001)
+report("Thm 12.18: f = 0 on I = [-1/2, 1/2], so all B_q = 0, yet f(X) = I",
+       np.all(_bump(_xs) == 0) and np.allclose(_fH, np.eye(2), atol=1e-15)
+       and abs(_bump(np.array([1.0]))[0] - 1) < 1e-15)
+# Cor 12.19: if I extends below E_ref, B_0 = sup_I e^{-beta(x - E_ref)} > 1
+_beta, _Eref = 2.0, 0.0
+report("Cor 12.19: I = [-1, 1] with E_ref = 0 gives B_0 = e^2 > 1",
+       math.exp(-_beta * (-1.0 - _Eref)) > 1)
+# Prop 12.20: a contour at distance rho from I that does not enclose I
+# gives zero, not the divided difference.
+_c, _r = 5.0, 2.0                      # circle |z - 5| = 2, distance 2 from [-1, 1]
+_th = np.linspace(0, 2 * np.pi, 400, endpoint=False)
+_z = _c + _r * np.exp(1j * _th)
+_nodes = [-0.5, 0.25, 0.75]
+_integrand = np.exp(_z) / np.prod([(_z - x) for x in _nodes], axis=0) * 1j * _r * np.exp(1j * _th)
+_cauchy = _integrand.mean() * 2 * np.pi / (2j * np.pi)
+_true = sum(math.exp(x) / math.prod(x - y for y in _nodes if y != x) for x in _nodes)
+report("Prop 12.20: non-enclosing contour at distance 2 gives 0, not e[x]",
+       abs(_cauchy) < 1e-14 and _true > 0.1, f"{abs(_cauchy):.0e} vs {_true:.3f}")
+# Matsubara notation: C^u, G = C^u / Z, chi = G(0) - beta <A><B>; A = B = I
+_rg = np.random.default_rng(12)
+_M = _rg.standard_normal((5, 5)); _H = (_M + _M.T) / 2
+_b = 0.7
+_E, _V = np.linalg.eigh(_H)
+_Z = np.exp(-_b * _E).sum()
+def _Cu(A, B, m):
+    At, Bt = _V.T @ A @ _V, _V.T @ B @ _V
+    w = 2 * np.pi * m / _b
+    tot = 0j
+    for n in range(5):
+        for k in range(5):
+            g = _E[n] - _E[k] + 1j * w
+            tot += At[n, k] * Bt[k, n] * (_b * np.exp(-_b * _E[n]) if abs(g) < 1e-14 else
+                                         (np.exp(-_b * _E[k]) - np.exp(-_b * _E[n])) / g)
+    return tot
+_I5 = np.eye(5)
+_Cu0 = _Cu(_I5, _I5, 0)
+_G0 = _Cu0 / _Z
+_chi = _G0 - _b * 1 * 1
+report("Matsubara: at A = B = I, C^u = beta Z, G = beta, chi = 0; C^u(i w_1) = 0",
+       abs(_Cu0 - _b * _Z) < 1e-12 * _Z and abs(_G0 - _b) < 1e-12 and abs(_chi) < 1e-12
+       and abs(_Cu(_I5, _I5, 1)) < 1e-12 * _Z)
+# Kubo susceptibility from G(0) against a finite difference of <A> in H - hB
+_A = _rg.standard_normal((5, 5)); _A = (_A + _A.T) / 2
+_B = (_rg.standard_normal((5, 5))); _B = (_B + _B.T) / 2
+def _expA(h):
+    R = sl.expm(-_b * (_H - h * _B))
+    return np.trace(R @ _A) / np.trace(R)
+_hh = 1e-5
+_fd = (_expA(_hh) - _expA(-_hh)) / (2 * _hh)
+_expv = lambda O: np.trace(sl.expm(-_b * _H) @ O) / _Z
+_chiK = (_Cu(_A, _B, 0) / _Z - _b * _expv(_A) * _expv(_B)).real
+report("Matsubara: chi_AB = C^u_AB(0)/Z - beta<A><B> = d<A>/dh", abs(_chiK - _fd) < 1e-8,
+       f"{abs(_chiK - _fd):.0e}")
 print()
 print(f"{sum(RESULTS)}/{len(RESULTS)} checks passed")

@@ -50,7 +50,8 @@ def leja_order(xs):
 def dd_contour(f, xs, R=None, tau=1.0, rtol=1e-14, N=16, Nmax=2**16):
     """f[x_0..x_q] by the trapezoid rule on a circle |z - c| = R.
     c is the mean node; f maps numpy complex arrays to arrays, and
-    |f(z)| <~ exp(tau |z|)."""
+    |f(z)| <~ exp(tau |z|). The stop is a heuristic: nested rules can
+    share an alias (1 + z^32 at 0, R = 1: N = 16, 32 both give 2)."""
     xs = np.asarray(xs, dtype=complex)
     q = len(xs) - 1
     c = xs.mean()
@@ -81,8 +82,9 @@ def dd_contour(f, xs, R=None, tau=1.0, rtol=1e-14, N=16, Nmax=2**16):
 
 # ---- Listing 8.3 ------------------------------------------------------------
 def dd_taylor(coef, xs, sigma):
-    """v[i] = p[x_i..x_q] for p(z) = sum_m coef[m] (z - sigma)^m, by
-    Horner's rule on the Opitz matrix: v <- (Z - sigma I) v + c_m e_q."""
+    """v[i] = p[x_i..x_q] for p(z) = sum_m coef[m] (z - sigma)^m,
+    by Horner's rule on the Opitz matrix:
+    v <- (Z - sigma I) v + c_m e_q."""
     y = [x - sigma for x in xs]
     q = len(y) - 1
     v = [0 * y[0]] * (q + 1)
@@ -97,11 +99,12 @@ def dd_taylor(coef, xs, sigma):
 iv = mp.iv
 
 
-def dd_enclosure(f, xs, digits=16, prec=64):
+def dd_enclosure(f, xs, digits=16, prec=64, atol=0.0, maxprec=2**15):
     """Certified enclosure of f[x_0..x_q] at distinct real nodes by the
     table in interval arithmetic; f must accept mpmath intervals. The
-    precision is doubled until the relative width is < 10^-digits."""
-    while True:
+    precision is doubled until the relative width is < 10^-digits or
+    the width is <= atol, up to maxprec bits."""
+    while prec <= maxprec:
         iv.prec = prec
         X = [iv.mpf(x) for x in xs]           # exact for binary floats
         d = [f(x) for x in X]
@@ -109,10 +112,11 @@ def dd_enclosure(f, xs, digits=16, prec=64):
             d = [(d[i + 1] - d[i]) / (X[i + k] - X[i])
                  for i in range(len(X) - k)]
         F = d[0]
-        if (F.a > 0 or F.b < 0) and \
-                F.delta <= 10**-digits * min(abs(F.a), abs(F.b)):
+        if F.delta <= atol or ((F.a > 0 or F.b < 0) and
+                F.delta <= 10**-digits * min(abs(F.a), abs(F.b))):
             return F
         prec *= 2
+    raise RuntimeError("no enclosure within maxprec bits")
 
 
 # ===================================================================== helpers
@@ -404,6 +408,11 @@ for trial in range(80):
         worst[key] = max(worst.get(key, 0), abs(T - F) / scale)
 w_local = max(v for k, v in worst.items() if k[1] != "spread10")
 w_spread = max(v for k, v in worst.items() if k[1] == "spread10")
+# aliasing can fool the stopping test (Thm 8.3): 1 + z^32 at the node 0, R = 1
+T16 = dd_contour(lambda z: 1 + z**32, [0.0], R=1.0)
+T64 = dd_contour(lambda z: 1 + z**32, [0.0], R=1.0, N=64)
+report("Listing 8.2: 1 + z^32 at 0, R = 1: stops at 2 from N = 16; N = 64 gives 1",
+       abs(T16 - 2) < 1e-14 and abs(T64 - 1) < 1e-14, f"{T16.real:.3f}, {T64.real:.3f}")
 report("Listing 8.2: 160 cases, error < 1e-14 unless spread", w_local < 1e-14, f"worst {w_local:.1e}")
 report("Listing 8.2: nodes in [-10,10], error < 1e-12", w_spread < 1e-12, f"worst {w_spread:.1e}")
 
@@ -685,6 +694,17 @@ for q, w in [(7, 1e-3), (20, 1e-6), (40, 1.0), (30, 1e-10)]:
     if not (inside and rel <= 1e-16):
         ok = False
 report("Listing 8.4: enclosure contains the value, width <= 1e-16", ok, " ".join(info))
+
+# zero value: the relative test never succeeds; ceiling and absolute tolerance
+try:
+    dd_enclosure(iv.cos, [-0.3, 0.3])
+    ok = False
+except RuntimeError:
+    ok = True
+Fz = dd_enclosure(iv.cos, [-0.3, 0.3], atol=1e-20)
+ok &= bool(Fz.a <= 0 <= Fz.b) and float(Fz.delta.b) < 1e-37 and iv.prec == 128
+report("Listing 8.4: cos[-0.3, 0.3] = 0 raises at maxprec; atol = 1e-20 gives width ~1e-38",
+       ok, f"{float(Fz.delta.b):.1e} at {iv.prec}b")
 
 # exact rational arithmetic for polynomial f
 xs = [Fraction(1, 3), Fraction(2, 7), Fraction(-5, 4), Fraction(1, 3) + Fraction(1, 10**12), Fraction(3, 2)]

@@ -44,14 +44,16 @@ dd_push = _ns["dd_push"]
 # ===================================================================== listings
 # ---- Listing 11.1 -----------------------------------------------------------
 def dd_expi_squaring(E, t):
-    """Return (mid, th, G) with e^{-it[E_i..E_j]} =
-    (-it)^(j-i) e^(-it mid) th^(i-j) G[i, j] for i <= j, E real:
+    """Return (e0, th, G) with e^{-it[E_i..E_j]} =
+    (-it)^(j-i) e^(-it e0) th^(i-j) G[i, j] for i <= j, E real:
     scaling and squaring on the Opitz matrix of the nodes -itE."""
     E = np.asarray(E, dtype=float)
-    n, mid = len(E), (E.max() + E.min()) / 2
-    s = abs(t) * (E.max() - E.min())   # spread of the nodes -itE
+    n, e0 = len(E), E.min()
+    off = E - e0                       # local offsets, in [0, spread]
+    c = off.max() / 2                  # their centre
+    s = abs(t) * 2 * c                 # spread of the nodes -itE
     k = max(0, math.ceil(math.log2(s))) if s > 0 else 0
-    y = -1j * t * (E - mid) / 2**k     # centred, |y| <= 1/2
+    y = -1j * t * (off - c) / 2**k     # centred, |y| <= 1/2
     th = 2.0**round(math.log2(max(1.0, n / math.e)))
     d = [1.0]                          # d_m = th^m/m!: no underflow
     for m in range(1, n + 40):         # Lemma 9.1 with s = 1
@@ -65,7 +67,7 @@ def dd_expi_squaring(E, t):
     P = np.where(j >= i, 2.0**(i - j), 0.0)
     for _ in range(k):                 # G <- R G^2 R^-1, R=diag(2^i)
         G = (G @ G) * P
-    return mid, th, G
+    return e0, th, G * np.exp(-1j * t * c)   # common phase factored
 
 
 # ---- Listing 11.2 -----------------------------------------------------------
@@ -824,6 +826,35 @@ for _t in (50.0, -50.0):
                                for e in _E))
     ok &= abs(_val - _ref) / (abs(_t)**3 / 6) < 1e-14
 report("Listing 11.1 accurate for negative t (t = -50)", ok)
+
+
+# ============================================================== local offsets (review, Dec 2026)
+# Centring at the computed midpoint fails for E = (2^53, 2^53 + 2), t = 1:
+# the midpoint rounds to 2^53 and the scaled nodes have moduli 0 and 1.
+_E = np.array([2.0**53, 2.0**53 + 2])
+_mid = (_E.max() + _E.min()) / 2
+_s = 1.0 * (_E.max() - _E.min())
+_k = max(0, math.ceil(math.log2(_s)))
+_yold = np.abs(-1j * (_E - _mid) / 2**_k)
+_off = _E - _E.min(); _c = _off.max() / 2
+_ynew = np.abs(-1j * (_off - _c) / 2**_k)
+report("midpoint of (2^53, 2^53+2) rounds to 2^53; local offsets give |y| = 1/2",
+       _mid == 2.0**53 and _yold.max() == 1.0 and _ynew.max() == 0.5)
+# Listing 11.1 against mpmath at large energies (exact binary64 inputs),
+# error relative to the envelope |t|^q/q!
+ok, worst = True, 0.0
+for _E, _t in [([2.0**53, 2.0**53 + 2], 1.0), ([1e6, 1e6 + 0.25, 1e6 + 1.0, 1e6 + 1.0], -3.0),
+               ([-7.0, -6.5, -6.0, -2.0, 1.0], 40.0)]:
+    _e0, _th, _G = dd_expi_squaring(_E, _t)
+    q = len(_E) - 1
+    _val = (-1j * _t / _th)**q * np.exp(-1j * _t * _e0) * _G[0, q]
+    with mp.workdps(60):
+        _ref = complex((-1j * mp.mpf(_t))**q
+                       * mp_ddexp([-1j * mp.mpf(_t) * mp.mpf(e) for e in _E]))
+    err = abs(_val - _ref) / (abs(_t)**q / math.factorial(q))
+    worst = max(worst, err)
+report("Listing 11.1 with local offsets: large and negative-time cases", worst < 1e-14 * 64,
+       f"{worst:.1e}")
 
 print()
 print(f"{sum(RESULTS)}/{len(RESULTS)} checks passed")

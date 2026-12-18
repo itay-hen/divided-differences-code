@@ -127,3 +127,9 @@ xs_c = [0.5 + 1e-3 * j for j in range(8)]
 c = table(xs_c, [math.exp(x) for x in xs_c])
 ref = float(dd(mp.exp, xs_c))
 print(f"[13] clustered nodes, q=7: table {c[-1]:.6e}  ref {ref:.6e}  rel.err {abs(c[-1]-ref)/ref:.1e}")
+
+# 14. error = next coefficient times nodal polynomial: f = t^2, nodes 0, 1, x = 3
+sq = lambda t: t * t
+coef = dd(sq, [0, 1, 3]); err = sq(3) - 3          # p_1(t) = t
+print(f"[14] t^2, nodes 0,1, x=3: coefficient {float(coef):.1f}, omega(3) = 6, error {err}"
+      f"   {'OK' if abs(coef - 1) < 1e-40 and err == 6 else 'FAIL'}")

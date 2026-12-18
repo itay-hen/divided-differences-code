@@ -547,5 +547,44 @@ for _ in range(20):
     ok &= lhs >= rhs - 1e-12 and klein >= -1e-12
 report("Peierls-Bogoliubov and relative-entropy (Klein) inequalities", ok)
 
+# ============================================================== hypotheses of Thm 10.2, Prop 10.3 (review, Dec 2026)
+print("--- hypotheses of Theorem 10.2 and Proposition 10.3")
+# f(z) = conj(z), n = 1, A = 0: real derivative is E -> conj(E); the
+# complex-linear rule f'(0) E with f'(0) = 1 along the real axis gives E.
+_h = 1e-7
+_E = 1j
+_real_dir = (np.conj(0 + _h * _E) - np.conj(0)) / _h
+report("Thm 10.2: f(z)=conj(z) breaks the complex-linear rule at E = i",
+       abs(_real_dir - np.conj(_E)) < 1e-12 and abs(_real_dir - _E) > 1.9)
+# Hermitian version of Prop 10.3: max over Hermitian E with ||E||_F = 1
+ok = True
+for t in range(4):
+    n = 5
+    lam = np.sort(rng.standard_normal(n) * 2)
+    A = with_spectrum(rng, lam)
+    L = loewner_exp(lam)
+    # real basis of Hermitian matrices, orthonormal in the Frobenius inner product
+    basis = []
+    for i in range(n):
+        for j in range(i, n):
+            if i == j:
+                M = np.zeros((n, n), complex); M[i, i] = 1; basis.append(M)
+            else:
+                M = np.zeros((n, n), complex); M[i, j] = M[j, i] = 2**-0.5; basis.append(M)
+                M = np.zeros((n, n), complex); M[i, j] = 1j * 2**-0.5; M[j, i] = -1j * 2**-0.5
+                basis.append(M)
+    Q = np.linalg.eigh(A)[1]
+    K = np.array([np.concatenate([(Q @ B @ Q.conj().T).real.ravel(), (Q @ B @ Q.conj().T).imag.ravel()])
+                  for B in basis]).T
+    Kout = np.array([frechet_hermitian(A, Q @ B @ Q.conj().T).ravel() for B in basis]).T
+    Kout = np.vstack([Kout.real, Kout.imag])
+    # operator norm of the real-linear map on Hermitian matrices
+    nrm = np.linalg.norm(Kout @ np.linalg.pinv(K), 2)
+    i, j = np.unravel_index(np.argmax(L - np.diag(np.full(n, np.inf))), L.shape)
+    Et = np.zeros((n, n)); Et[i, j] = Et[j, i] = 2**-0.5
+    val = np.linalg.norm(L * Et)
+    ok &= abs(nrm - L.max()) < 1e-10 * L.max() and abs(val - L[i, j]) < 1e-14 * L[i, j]
+report("Prop 10.3 (Hermitian E): max = max|f[l_i,l_j]|, attained by (e_i e_j^T + e_j e_i^T)/sqrt2", ok)
+
 print()
 print(f"{sum(RESULTS)}/{len(RESULTS)} checks passed")

@@ -134,8 +134,7 @@ def pmr_move(s):
 
 # ---- Listing 13.3 -----------------------------------------------------------
 def estimators(s, diag):
-    """Estimators for one configuration: two energies, q, and the
-    diagonal observable at z0 and averaged over the gaps (13.3)."""
+    """E_A, E_B, q; the diagonal observable at z0 and by (13.3)."""
     q, b = len(s.S), s.beta
     zs = s.path(s.z0, s.S)
     E = s.E
@@ -159,32 +158,54 @@ def estimators(s, diag):
 
 # ---- Listing 13.4 -----------------------------------------------------------
 def fidsus_terms(x, beta):
-    """Fidelity-susceptibility estimator f(C) of Prop. 13.12 for a
-    walk with energies x_0..x_q (x_q = x_0); J(k) from Prop. 13.9."""
+    """Estimator f(C) of Prop. 13.12 for energies x_0..x_q, x_q = x_0,
+    by the regrouped form (13.9): q(q-1)/2 inner dd evaluations."""
+    q, x = len(x) - 1, list(x)
+    if q < 2:
+        return 0.0
+    h = beta / 2
+
+    def ld(nodes, c):          # log|e^{-c}[nodes]|, sign (-1)^(len-1)
+        lg = dd_exp_taylor([-c * v for v in nodes])
+        return (len(nodes) - 1) * math.log(c) + lg
+
+    lw = ld(x, beta)           # orders q-j and j add to q: terms >= 0
+    tot = 0.0
+    for j in range(2, q + 1):
+        l1 = ld(x[j:], h) - lw                       # x_j..x_q
+        for m in range(1, j):
+            l2 = ld(x[1:j + 1] + [x[m]], h)          # x_1..x_j, x_m
+            tot += (j - m) * math.exp(l1 + l2)
+    return tot
+
+
+# ===================================================================== helpers
+def fidsus_terms_cubic(x, beta, count=None):
+    """f(C) by (13.8) applied to each cut k separately, without the
+    regrouping (13.9): q(q-1)(q+1)/6 inner divided differences."""
     q = len(x) - 1
     if q < 2:
         return 0.0
     h = beta / 2
 
-    def dd(nodes, c):          # e^{-c}[nodes] as (sign, log|.|)
+    def dd(nodes, c):
         n = len(nodes) - 1
-        lg = dd_exp_taylor([-c * v for v in nodes])
-        return (-1)**n, n * math.log(c) + lg
+        return (-1)**n, n * math.log(c) + dd_exp_taylor([-c * v for v in nodes])
 
     sw, lw = dd(list(x), beta)
     tot = 0.0
     for k in range(1, q):
-        a = list(x[k + 1:q + 1])              # segment at beta - tau
-        bb = list(x[1:k + 1])                 # segment at tau
+        a, bb = list(x[k + 1:q + 1]), list(x[1:k + 1])
         for r in range(len(a)):
             s1, l1 = dd(a[:r + 1], h)
             for m in bb:
                 s2, l2 = dd(a[r:] + bb + [m], h)
+                if count is not None:
+                    count[0] += 1
                 tot += s1 * s2 * sw * math.exp(l1 + l2 - lw)
     return tot
 
 
-# ===================================================================== helpers
 I2 = np.eye(2)
 SX = np.array([[0, 1], [1, 0]], float)
 SZ = np.diag([1.0, -1.0])
@@ -411,6 +432,86 @@ chi_ex = chiF_ed(beta2, w_, Vn)
 report("Prop 13.12 / Listing 13.4: fidelity-susceptibility estimator (enumeration)",
        abs(chi_enum - chi_ex) < 1e-8, f"{chi_enum:.10f} vs {chi_ex:.10f}")
 
+# regrouped form (13.9) against the cut-by-cut sum (13.8) and quadrature
+
+
+def Dmq(nodes, c):
+    """e^{-c}[nodes] in mpmath from the Opitz matrix: confluent-safe."""
+    n = len(nodes)
+    Zm = mp.zeros(n)
+    for i in range(n):
+        Zm[i, i] = -c * nodes[i]
+        if i + 1 < n:
+            Zm[i, i + 1] = -c
+    return mp.expm(Zm)[0, n - 1]
+
+
+def J_cut(x, b):                      # sum_k J_k by (13.8), cut by cut
+    q, h = len(x) - 1, b / 2
+    return mp.fsum(Dmq(x[k + 1:][:r + 1], h) * mp.fsum(Dmq(x[k + 1:][r:] + x[1:k + 1] + [mm], h)
+                                                       for mm in x[1:k + 1])
+                   for k in range(1, q) for r in range(q - k))
+
+
+def J_regrouped(x, b):                # sum_k J_k by (13.9)
+    q, h = len(x) - 1, b / 2
+    return mp.fsum(Dmq(x[j:], h) * mp.fsum((j - m) * Dmq(x[1:j + 1] + [x[m]], h)
+                                           for m in range(1, j)) for j in range(2, q + 1))
+
+
+worst_id, worst_qd = mp.mpf(0), mp.mpf(0)
+with mp.workdps(50):
+    for trial in range(24):
+        q = rr.randint(2, 7)
+        if trial % 2:
+            x = [mp.mpf(rr.choice([0, 1, 2.5])) for _ in range(q)]     # repeated energies
+        else:
+            x = [mp.mpf(rr.uniform(-2, 2)) for _ in range(q)]
+        x = x + [x[0]]
+        b = mp.mpf(rr.uniform(0.3, 6))
+        A, B = J_cut(x, b), J_regrouped(x, b)
+        worst_id = max(worst_id, abs(A - B) / abs(A))
+        if trial < 8:
+            Cq = mp.fsum(mp.quad(lambda t: t * Dmq(x[1:k + 1], t) * Dmq(x[k + 1:], b - t), [0, b / 2])
+                         for k in range(1, q))
+            worst_qd = max(worst_qd, abs(Cq - B) / abs(B))
+report("Prop 13.12: regrouped (13.9) = cut-by-cut (13.8) = quadrature, 50 digits",
+       worst_id < mp.mpf(10)**-45 and worst_qd < mp.mpf(10)**-40,
+       f"{mp.nstr(worst_id, 2)}, quad {mp.nstr(worst_qd, 2)}")
+worst = 0.0
+for trial in range(200):
+    q = rr.randint(2, 30)
+    pool = [rr.uniform(-3, 3) for _ in range(rr.randint(1, 4))]
+    x = [rr.choice(pool) if trial % 2 else rr.uniform(-3, 3) for _ in range(q)]
+    x = x + [x[0]]
+    b = rr.uniform(0.2, 8)
+    fo, fn = fidsus_terms_cubic(x, b), fidsus_terms(x, b)
+    worst = max(worst, abs(fo - fn) / fo)
+report("Listing 13.4 = cut-by-cut evaluation (200 walks, q <= 30, confluent)",
+       worst < 1e-12, f"max rel {worst:.0e}")
+_calls = [0]
+_dd_saved = dd_exp_taylor
+
+
+def dd_exp_taylor(xs):                # counting wrapper for the listing
+    _calls[0] += 1
+    return _dd_saved(xs)
+
+
+ok, cnt = True, []
+for q in (2, 5, 10, 40):
+    x = [rr.uniform(-1, 1) for _ in range(q)]
+    x = x + [x[0]]
+    _calls[0] = 0
+    fidsus_terms(x, 2.0)
+    new_calls = _calls[0] - 1 - (q - 1)            # minus weight and first factors
+    c = [0]
+    fidsus_terms_cubic(x, 2.0, count=c)
+    ok &= new_calls == q * (q - 1) // 2 and c[0] == q * (q - 1) * (q + 1) // 6
+    cnt.append(f"q={q}: {new_calls} vs {c[0]}")
+dd_exp_taylor = _dd_saved
+report("inner calls q(q-1)/2 (Listing 13.4) vs q(q-1)(q+1)/6 (cut by cut)", ok, "; ".join(cnt))
+
 # ============================================================== 13.4 validation by simulation
 print("--- 13.4 Simulation against exact diagonalization")
 TAB = []
@@ -450,7 +551,8 @@ for (n, J, h, a, beta) in [(4, 1.0, 1.0, 0.0, 1.0), (4, 1.0, 1.0, 0.0, 2.0),
                     sd0=data[:, 3].std(), sdt=data[:, 4].std(), sec=el))
     print(f"    n={n} h={h} a={a} beta={beta}: <q>={mq:.2f}  E {eA:.4f}({dA:.4f}) "
           f"{eB:.4f}({dB:.4f}) ex {e_ex:.4f} | m2 {m0:.4f}({d0:.4f}) {mt:.4f}({dt:.4f}) "
-          f"ex {m_ex:.4f} | chiF {chi_mc:.4f}({dfm:.4f}) ex {chi_ex:.4f}  [{el:.0f}s]")
+          f"ex {m_ex:.4f} | chiF {chi_mc:.4f}({dfm:.4f}) ex {chi_ex:.4f}  [{el:.0f}s]"
+          f"  bias -Var(qbar)/8 ~ {-dq**2 / 8:.1e}")
 ok = all(abs(r["eA"] - r["e_ex"]) < 4 * r["dA"] and abs(r["eB"] - r["e_ex"]) < 4 * r["dB"]
          and abs(r["m0"] - r["m_ex"]) < 4 * r["d0"] and abs(r["mt"] - r["m_ex"]) < 4 * r["dt"]
          and abs(r["chi"] - r["chi_ex"]) < 4 * r["dchi"] + 0.02 * abs(r["chi_ex"])
@@ -487,6 +589,43 @@ for beta in [5.0, 10.0, 20.0, 40.0]:
 ok = all(all(R[k] >= R[k + 1] - 1e-9 for k in range(4)) and R[-1] >= gap_true - 1e-6
          for _, R in ROWS[2:])
 report("Prop 13.14: R_0 >= R_1 >= ... >= gap at low temperature (beta >= 20)", ok)
+# Table 13.2: open chain, gaps, zero-temperature row, printed entries
+vis = [(dn[i], An[i]) for i in range(len(dn)) if An[i] > 1e-12]
+Rinf = [sum(a / d**(k + 1) for d, a in vis) / sum(a / d**(k + 2) for d, a in vis) for k in range(5)]
+share = [vis[0][1] / vis[0][0]**(k + 1) / sum(a / d**(k + 1) for d, a in vis) for k in range(5)]
+print(f"    gaps: spectral {w[1] - w[0]:.6f}, V-visible {vis[0][0]:.6f}, {vis[1][0]:.6f} "
+      f"(ratio {vis[0][0] / vis[1][0]:.3f}); overlaps {vis[0][1]:.3f}, {vis[1][1]:.3f}")
+print("    beta=inf: R_k = " + " ".join(f"{v:.5f}" for v in Rinf)
+      + "   first-level share of Q_k " + " ".join(f"{v:.2f}" for v in share))
+printed = {5: [4.246, 3.235, 2.626, 2.508, 2.670], 10: [4.773, 4.352, 3.988, 3.596, 3.107],
+           20: [4.776, 4.372, 4.075, 3.871, 3.735], 40: [4.776, 4.372, 4.075, 3.871, 3.736],
+           math.inf: [4.776, 4.372, 4.075, 3.871, 3.736]}
+got = {b_: R for b_, R in ROWS} | {math.inf: Rinf}
+ok = all(abs(round(got[b_][k], 3) - printed[b_][k]) < 1e-9 for b_ in printed for k in range(5))
+ok &= (round(w[1] - w[0], 6) == 1.342947 and round(vis[0][0], 6) == 3.483919
+       and round(vis[1][0], 6) == 5.176613)
+report("Table 13.2: all entries, Delta_spec, Delta_V, Delta_* (open chain)", ok)
+# periodic boundaries give a different table
+Hp = H - op(6, 5, SZ) @ op(6, 0, SZ)
+wp_, Up_ = np.linalg.eigh(Hp)
+Ap_ = (Up_.T @ Vd @ Up_)[0, 1:]**2
+report("Table 13.2 is for open boundaries (periodic: other gaps)",
+       abs((wp_[1:] - wp_[0])[np.argmax(Ap_ > 1e-12)] - gap_true) > 0.1,
+       f"periodic Delta_V {(wp_[1:] - wp_[0])[np.argmax(Ap_ > 1e-12)]:.4f}")
+# C >= 0 on [0, beta/2] gives M_{k+1} <= (beta/2) M_k, so R_k >= 2(k+1)/beta -> infinity
+beta = 10.0
+p = np.exp(-beta * (w - w.min()))
+p /= p.sum()
+vexp = (p * np.diag(Vn)).sum()
+Ct = lambda t: sum(p[m] * Vn[m, k]**2 * math.exp(-t * (w[k] - w[m]))
+                   for m in range(len(w)) for k in range(len(w)) if p[m] > 1e-18) - vexp**2
+cmin = min(Ct(t) for t in np.linspace(0, beta / 2, 41))
+Mk = [quad(lambda t: t**k * Ct(t), 0, beta / 2, limit=200, epsabs=0, epsrel=1e-12)[0]
+      for k in range(22)]
+R = [(k + 1) * Mk[k] / Mk[k + 1] for k in range(21)]
+ok = cmin >= 0 and all(R[k] >= 2 * (k + 1) / beta * (1 - 1e-9) for k in range(21)) and R[-1] > 4
+report("R_k >= 2(k+1)/beta at fixed beta (beta = 10, k <= 20)", ok,
+       f"min C {cmin:.2e}; R_k min at k={int(np.argmin(R))}: {min(R):.3f}; R_20 {R[-1]:.3f}")
 
 # ============================================================== 13.7 insertion and shifts
 print("--- 13.7 Insertion ratios and shift bounds")
